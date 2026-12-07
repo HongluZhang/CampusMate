@@ -5,7 +5,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,major TEXT DEFAULT '',interests TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS courses(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,course_name TEXT NOT NULL,weekday INTEGER NOT NULL,start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT DEFAULT '',FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,creator_id INTEGER NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL,event_date TEXT NOT NULL,start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT DEFAULT '',description TEXT DEFAULT '',capacity INTEGER DEFAULT 20,FOREIGN KEY(creator_id) REFERENCES users(id));
-CREATE TABLE IF NOT EXISTS registrations(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL,user_id INTEGER NOT NULL,UNIQUE(event_id,user_id),FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS registrations(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL,user_id INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'registered',registered_at TEXT DEFAULT CURRENT_TIMESTAMP,cancelled_at TEXT,attended_at TEXT,UNIQUE(event_id,user_id),FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS idx_courses_user_day_time ON courses(user_id,weekday,start_time,end_time);
 CREATE INDEX IF NOT EXISTS idx_events_date_time ON events(event_date,start_time);
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id);
@@ -21,7 +21,18 @@ def close_db(e=None):
  if db: db.close()
 def init_app(app): app.teardown_appcontext(close_db)
 def init_db():
- db=get_db(); db.executescript(SCHEMA); db.commit()
+ db=get_db(); db.executescript(SCHEMA)
+ # Additive migration for databases created by the baseline version.
+ columns={row["name"] for row in db.execute("PRAGMA table_info(registrations)")}
+ for name,definition in {
+  "status":"TEXT NOT NULL DEFAULT 'registered'",
+  "registered_at":"TEXT",
+  "cancelled_at":"TEXT",
+  "attended_at":"TEXT",
+ }.items():
+  if name not in columns: db.execute(f"ALTER TABLE registrations ADD COLUMN {name} {definition}")
+ db.execute("UPDATE registrations SET status='registered' WHERE status IS NULL OR status='' ")
+ db.commit()
 def seed_demo_data():
  db=get_db()
  if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]: return
