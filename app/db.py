@@ -46,7 +46,7 @@ def init_db():
   db.execute("UPDATE events SET cancel_reason=cancellation_reason WHERE COALESCE(cancel_reason,'')='' AND COALESCE(cancellation_reason,'')!=''")
  db.execute("UPDATE events SET status='active' WHERE status IS NULL OR status='' ")
  user_columns={row["name"] for row in db.execute("PRAGMA table_info(users)")}
- for name,definition in {"account":"TEXT", "password_hash":"TEXT"}.items():
+ for name,definition in {"account":"TEXT", "password_hash":"TEXT", "avatar_filename":"TEXT"}.items():
   if name not in user_columns: db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
  db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account ON users(account) WHERE account IS NOT NULL")
  _migrate_communication_tables(db)

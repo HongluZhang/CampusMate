@@ -1,12 +1,13 @@
-import os,tempfile,pytest
+import io,os,shutil,tempfile,pytest
 from app import create_app
 from app.matching import WEEK_MINUTES, free_intervals, interval_intersections
 @pytest.fixture()
 def client():
  fd,path=tempfile.mkstemp()
- app=create_app({"TESTING":True,"DATABASE":path,"SECRET_KEY":"test"})
+ avatar_dir=tempfile.mkdtemp()
+ app=create_app({"TESTING":True,"DATABASE":path,"SECRET_KEY":"test","AVATAR_FOLDER":avatar_dir})
  with app.test_client() as c: yield c
- os.close(fd); os.unlink(path)
+ os.close(fd); os.unlink(path); shutil.rmtree(avatar_dir)
 def test_home_health(client):
  assert client.get("/").status_code==200
  assert client.get("/health").json["status"]=="ok"
@@ -155,3 +156,27 @@ def test_non_creator_cannot_cancel_event_or_read_chat(client):
  assert login_as(client,"chen").status_code==200
  assert client.post(f"/api/events/{eid}/cancel",json={"reason":"测试"}).status_code==403
  assert client.get("/api/conversations/999/messages").status_code==403
+
+def test_real_registration_logs_user_in(client):
+ registered=client.post("/api/auth/register",json={"account":"new_user","password":"secret123","nickname":"新奶娃"})
+ assert registered.status_code==201
+ assert registered.json["user"]["account"]=="new_user"
+ assert registered.json["user"]["nickname"]=="新奶娃"
+ assert registered.json["user"]["avatar_url"] is None
+ assert registered.json["user"]["role"]=="校园用户"
+ assert client.get("/api/auth/me").json["user"]["nickname"]=="新奶娃"
+ assert client.post("/api/auth/register",json={"account":"new_user","password":"secret123","nickname":"重复账号"}).status_code==409
+
+def test_registration_avatar_and_profile_update(client):
+ png=b"\x89PNG\r\n\x1a\n"+b"demo-avatar"
+ registered=client.post("/api/auth/register",data={"account":"avatar_user","password":"secret123","nickname":"头像奶娃","avatar":(io.BytesIO(png),"avatar.png")},content_type="multipart/form-data")
+ assert registered.status_code==201
+ avatar_url=registered.json["user"]["avatar_url"]
+ assert avatar_url and client.get(avatar_url).status_code==200
+ updated=client.patch("/api/users/me",data={"nickname":"改名后的奶娃"},content_type="multipart/form-data")
+ assert updated.status_code==200 and updated.json["user"]["nickname"]=="改名后的奶娃"
+
+def test_registration_rejects_invalid_avatar_and_fields(client):
+ assert client.post("/api/auth/register",json={"account":"x","password":"123","nickname":""}).status_code==400
+ invalid=client.post("/api/auth/register",data={"account":"valid_user","password":"secret123","nickname":"用户","avatar":(io.BytesIO(b"not an image"),"avatar.png")},content_type="multipart/form-data")
+ assert invalid.status_code==400

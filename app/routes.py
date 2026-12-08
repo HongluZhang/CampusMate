@@ -1,13 +1,17 @@
 import re
+import os
+import uuid
 from datetime import date
 from sqlite3 import IntegrityError
-from flask import Blueprint, jsonify, render_template, request, session
-from werkzeug.security import check_password_hash
+from flask import Blueprint, jsonify, render_template, request, session, current_app, send_from_directory
+from werkzeug.security import check_password_hash, generate_password_hash
 from .db import get_db
 from .matching import match_users
 from .activity_recommendation import recommend_events
 
 TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
+AVATAR_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(?:png|jpe?g|gif|webp)$")
 main_bp = Blueprint("main", __name__)
 api_bp = Blueprint("api", __name__)
 
@@ -20,9 +24,35 @@ def valid_time_range(start, end): return bool(TIME_RE.fullmatch(str(start)) and 
 def user_exists(db, user_id): return db.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone() is not None
 def session_user_id(): return session.get("user_id")
 def user_payload(row):
-    return {"id": row["id"], "account": row["account"], "name": row["name"], "role": "主办者" if row["account"] == "lin" else "参与者"}
+    role = "主办者" if row["account"] == "lin" else "参与者" if row["account"] == "chen" else "校园用户"
+    avatar = f"/api/avatars/{row['avatar_filename']}" if row["avatar_filename"] else None
+    return {"id": row["id"], "account": row["account"], "name": row["name"], "nickname": row["name"], "avatar_url": avatar, "role": role}
 def add_notification(db, user_id, event_id, kind, title, body):
     db.execute("INSERT INTO notifications(user_id,event_id,type,title,body) VALUES(?,?,?,?,?)", (user_id, event_id, kind, title, body))
+
+def registration_data():
+    return request.get_json(silent=True) or {} if request.is_json else request.form
+
+def save_avatar(upload):
+    if not upload or not upload.filename: return None
+    extension = os.path.splitext(upload.filename)[1].lower().lstrip(".")
+    if extension == "jpeg": extension = "jpg"
+    if extension not in {"png", "jpg", "gif", "webp"}: raise ValueError("头像只支持 PNG、JPEG、GIF 或 WebP")
+    data = upload.read(current_app.config["MAX_AVATAR_BYTES"] + 1)
+    if not data: raise ValueError("头像文件不能为空")
+    if len(data) > current_app.config["MAX_AVATAR_BYTES"]: raise ValueError("头像不能超过2MB")
+    signatures = {
+        "png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "jpg": data.startswith(b"\xff\xd8\xff"),
+        "gif": data.startswith((b"GIF87a", b"GIF89a")),
+        "webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+    }
+    if not signatures[extension]: raise ValueError("头像文件内容与格式不符")
+    os.makedirs(current_app.config["AVATAR_FOLDER"], exist_ok=True)
+    filename = f"{uuid.uuid4().hex}.{extension}"
+    with open(os.path.join(current_app.config["AVATAR_FOLDER"], filename), "wb") as avatar_file:
+        avatar_file.write(data)
+    return filename
 
 @api_bp.post("/auth/login")
 def login():
@@ -32,6 +62,29 @@ def login():
     if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password): return error("账号或密码错误", 401)
     session.clear(); session["user_id"] = user["id"]
     return jsonify(user=user_payload(user))
+
+@api_bp.post("/auth/register")
+def register():
+    data = registration_data()
+    account = str(data.get("account", "")).strip().lower()
+    password = str(data.get("password", ""))
+    nickname = str(data.get("nickname", "")).strip()
+    if not ACCOUNT_RE.fullmatch(account): return error("账号须为3至20位字母、数字或下划线")
+    if not 6 <= len(password) <= 128: return error("密码长度须为6至128位")
+    if not 1 <= len(nickname) <= 30: return error("昵称长度须为1至30个字符")
+    db = get_db()
+    if db.execute("SELECT 1 FROM users WHERE account=?", (account,)).fetchone(): return error("账号已存在", 409)
+    try:
+        avatar_filename = save_avatar(request.files.get("avatar"))
+        cursor = db.execute("INSERT INTO users(name,major,interests,account,password_hash,avatar_filename) VALUES(?,?,?,?,?,?)", (nickname, "", "", account, generate_password_hash(password), avatar_filename))
+        db.commit()
+    except ValueError as exc:
+        db.rollback(); return error(str(exc))
+    except IntegrityError:
+        db.rollback(); return error("账号已存在", 409)
+    session.clear(); session["user_id"] = cursor.lastrowid
+    user = db.execute("SELECT * FROM users WHERE id=?", (cursor.lastrowid,)).fetchone()
+    return jsonify(user=user_payload(user), message="注册成功"), 201
 
 @api_bp.post("/auth/logout")
 def logout():
@@ -44,6 +97,26 @@ def auth_me():
     user = get_db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not user: session.clear(); return error("用户不存在", 401)
     return jsonify(user=user_payload(user))
+
+@api_bp.patch("/users/me")
+def update_my_profile():
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    data = registration_data(); nickname = str(data.get("nickname", "")).strip()
+    if nickname and len(nickname) > 30: return error("昵称不能超过30个字符")
+    try: avatar_filename = save_avatar(request.files.get("avatar"))
+    except ValueError as exc: return error(str(exc))
+    if not nickname and not avatar_filename: return error("请至少修改昵称或头像")
+    db = get_db()
+    if nickname: db.execute("UPDATE users SET name=? WHERE id=?", (nickname, user_id))
+    if avatar_filename: db.execute("UPDATE users SET avatar_filename=? WHERE id=?", (avatar_filename, user_id))
+    db.commit(); user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    return jsonify(user=user_payload(user), message="个人资料已更新")
+
+@api_bp.get("/avatars/<filename>")
+def avatar_file(filename):
+    if not AVATAR_NAME_RE.fullmatch(filename): return error("头像不存在", 404)
+    return send_from_directory(current_app.config["AVATAR_FOLDER"], filename, max_age=86400)
 
 @main_bp.get("/")
 def home(): return render_template("index.html")
