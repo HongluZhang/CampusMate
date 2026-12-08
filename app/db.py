@@ -12,9 +12,6 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,conversation_id INTEG
 CREATE INDEX IF NOT EXISTS idx_courses_user_day_time ON courses(user_id,weekday,start_time,end_time);
 CREATE INDEX IF NOT EXISTS idx_events_date_time ON events(event_date,start_time);
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id);
-CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id,read_at,created_at);
-CREATE INDEX IF NOT EXISTS idx_conversations_users ON conversations(creator_id,participant_id,event_id);
-CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,id);
 """
 def get_db():
  if "db" not in g:
@@ -45,12 +42,43 @@ def init_db():
   "cancelled_at":"TEXT",
  }.items():
   if name not in event_columns: db.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+ if "cancellation_reason" in event_columns:
+  db.execute("UPDATE events SET cancel_reason=cancellation_reason WHERE COALESCE(cancel_reason,'')='' AND COALESCE(cancellation_reason,'')!=''")
  db.execute("UPDATE events SET status='active' WHERE status IS NULL OR status='' ")
  user_columns={row["name"] for row in db.execute("PRAGMA table_info(users)")}
  for name,definition in {"account":"TEXT", "password_hash":"TEXT"}.items():
   if name not in user_columns: db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
  db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account ON users(account) WHERE account IS NOT NULL")
+ _migrate_communication_tables(db)
+ db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id,read_at,created_at)")
+ db.execute("CREATE INDEX IF NOT EXISTS idx_conversations_users ON conversations(creator_id,participant_id,event_id)")
+ db.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,id)")
  db.commit()
+
+def _migrate_communication_tables(db):
+ """Upgrade short-lived preview schemas without asking users to delete local data."""
+ notification_columns={row["name"] for row in db.execute("PRAGMA table_info(notifications)")}
+ if notification_columns and not {"body","read_at"}.issubset(notification_columns):
+  db.execute("ALTER TABLE notifications RENAME TO notifications_legacy")
+  db.execute("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,event_id INTEGER,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,read_at TEXT,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE)")
+  db.execute("INSERT INTO notifications(id,user_id,event_id,type,title,body,created_at,read_at) SELECT id,user_id,event_id,type,title,content,created_at,CASE WHEN is_read=1 THEN created_at ELSE NULL END FROM notifications_legacy")
+  db.execute("DROP TABLE notifications_legacy")
+
+ message_columns={row["name"] for row in db.execute("PRAGMA table_info(messages)")}
+ if message_columns and not {"conversation_id","text"}.issubset(message_columns):
+  legacy=[dict(row) for row in db.execute("SELECT * FROM messages ORDER BY id")]
+  db.execute("ALTER TABLE messages RENAME TO messages_legacy")
+  db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER NOT NULL,sender_id INTEGER NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE)")
+  for message in legacy:
+   event=db.execute("SELECT creator_id FROM events WHERE id=?",(message["event_id"],)).fetchone()
+   if not event: continue
+   creator_id=event["creator_id"]
+   participant_id=message["sender_id"] if message["sender_id"]!=creator_id else message["receiver_id"]
+   if participant_id==creator_id: continue
+   db.execute("INSERT OR IGNORE INTO conversations(event_id,creator_id,participant_id) VALUES(?,?,?)",(message["event_id"],creator_id,participant_id))
+   conversation=db.execute("SELECT id FROM conversations WHERE event_id=? AND participant_id=?",(message["event_id"],participant_id)).fetchone()
+   db.execute("INSERT INTO messages(id,conversation_id,sender_id,text,created_at) VALUES(?,?,?,?,?)",(message["id"],conversation["id"],message["sender_id"],message["content"],message["created_at"]))
+  db.execute("DROP TABLE messages_legacy")
 def seed_demo_data():
  db=get_db()
  if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
