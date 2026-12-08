@@ -8,6 +8,7 @@ HTML + CSS + 原生 JavaScript + Flask + SQLite 的校园搭子智能匹配系�
 - 搭子匹配：根据共同空闲时间筛选候选人，结合兴趣标签计算 Jaccard 相似度，并按综合分排序。
 - 活动广场：浏览、发布活动，报名和取消报名。
 - 活动智能推荐：结合兴趣、课表空闲和实际参加历史计算推荐分与理由。
+- 双账号演示：Cookie 会话登录、报名通知、活动取消通知及主办者与参与者聊天。
 - SQLite 持久化：用户、课程、活动、报名保存在 `instance/campusmate.sqlite3`。
 - REST API：前端通过 `/api` 与 Flask 服务交互。
 
@@ -60,6 +61,13 @@ python run.py
 | POST | `/api/events/<id>/join` | 报名 |
 | DELETE | `/api/events/<id>/join` | 取消报名 |
 | PATCH | `/api/events/<id>/participants/<user_id>` | 记录已参加或未参加 |
+| POST | `/api/auth/login` | 双账号演示登录 |
+| GET | `/api/auth/me` | 获取当前登录用户 |
+| POST | `/api/auth/logout` | 退出登录 |
+| POST | `/api/events/<id>/cancel` | 主办者取消整个活动 |
+| GET | `/api/notifications` | 当前用户通知列表 |
+| GET | `/api/conversations` | 当前用户活动会话 |
+| GET/POST | `/api/conversations/<id>/messages` | 读取或发送聊天消息 |
 
 新增课程 POST JSON 示例：
 ```json

@@ -1,7 +1,8 @@
 import re
 from datetime import date
 from sqlite3 import IntegrityError
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, session
+from werkzeug.security import check_password_hash
 from .db import get_db
 from .matching import match_users
 from .activity_recommendation import recommend_events
@@ -17,6 +18,32 @@ def clean_text(value, max_length):
     return value
 def valid_time_range(start, end): return bool(TIME_RE.fullmatch(str(start)) and TIME_RE.fullmatch(str(end)) and start < end)
 def user_exists(db, user_id): return db.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone() is not None
+def session_user_id(): return session.get("user_id")
+def user_payload(row):
+    return {"id": row["id"], "account": row["account"], "name": row["name"], "role": "主办者" if row["account"] == "lin" else "参与者"}
+def add_notification(db, user_id, event_id, kind, title, body):
+    db.execute("INSERT INTO notifications(user_id,event_id,type,title,body) VALUES(?,?,?,?,?)", (user_id, event_id, kind, title, body))
+
+@api_bp.post("/auth/login")
+def login():
+    data = request.get_json(silent=True) or {}
+    account, password = str(data.get("account", "")).strip(), str(data.get("password", ""))
+    user = get_db().execute("SELECT * FROM users WHERE account=?", (account,)).fetchone()
+    if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password): return error("账号或密码错误", 401)
+    session.clear(); session["user_id"] = user["id"]
+    return jsonify(user=user_payload(user))
+
+@api_bp.post("/auth/logout")
+def logout():
+    session.clear(); return jsonify(message="已退出登录")
+
+@api_bp.get("/auth/me")
+def auth_me():
+    user_id = session_user_id()
+    if not user_id: return error("未登录", 401)
+    user = get_db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not user: session.clear(); return error("用户不存在", 401)
+    return jsonify(user=user_payload(user))
 
 @main_bp.get("/")
 def home(): return render_template("index.html")
@@ -87,7 +114,7 @@ def recommended_events():
 def add_event():
     data = request.get_json(silent=True) or {}
     try:
-        creator_id = int(data["creator_id"]); title = clean_text(data["title"], 100); category = clean_text(data["category"], 30)
+        creator_id = session_user_id() or int(data["creator_id"]); title = clean_text(data["title"], 100); category = clean_text(data["category"], 30)
         event_date = date.fromisoformat(str(data["event_date"])).isoformat(); start, end = str(data["start_time"]), str(data["end_time"])
         capacity = int(data.get("capacity", 20)); location = clean_text(data["location"], 100); description = str(data.get("description", "")).strip()[:1000]
     except (KeyError, TypeError, ValueError): return error("缺少必填字段或字段格式不正确")
@@ -101,13 +128,14 @@ def add_event():
 @api_bp.post("/events/<int:event_id>/join")
 def join(event_id):
     data = request.get_json(silent=True) or {}
-    try: user_id = int(data.get("user_id", 1))
+    try: user_id = session_user_id() or int(data.get("user_id", 1))
     except (TypeError, ValueError): return error("user_id 格式不正确")
     db = get_db()
     try:
         db.execute("BEGIN IMMEDIATE")
-        event = db.execute("SELECT capacity FROM events WHERE id=?", (event_id,)).fetchone()
+        event = db.execute("SELECT capacity,status,creator_id,title FROM events WHERE id=?", (event_id,)).fetchone()
         if not event: db.rollback(); return error("活动不存在", 404)
+        if event["status"] != "active": db.rollback(); return error("活动已取消，无法报名", 409)
         if not user_exists(db, user_id): db.rollback(); return error("用户不存在", 404)
         existing = db.execute("SELECT status FROM registrations WHERE event_id=? AND user_id=?", (event_id, user_id)).fetchone()
         if existing and existing["status"] in {"registered", "attended"}: db.rollback(); return error("你已经报名该活动", 409)
@@ -117,13 +145,19 @@ def join(event_id):
             db.execute("UPDATE registrations SET status='registered',registered_at=CURRENT_TIMESTAMP,cancelled_at=NULL,attended_at=NULL WHERE event_id=? AND user_id=?", (event_id, user_id))
         else:
             db.execute("INSERT INTO registrations(event_id,user_id,status,registered_at) VALUES(?,?,'registered',CURRENT_TIMESTAMP)", (event_id, user_id))
+        if user_id != event["creator_id"]:
+            db.execute("INSERT OR IGNORE INTO conversations(event_id,creator_id,participant_id) VALUES(?,?,?)", (event_id, event["creator_id"], user_id))
+        add_notification(db, user_id, event_id, "registration_success", "报名成功", f"你已成功报名「{event['title']}」。")
+        if user_id != event["creator_id"]:
+            participant = db.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+            add_notification(db, event["creator_id"], event_id, "new_registration", "收到新报名", f"{participant['name']} 报名了「{event['title']}」。")
         db.commit(); return jsonify(message="报名成功", status="registered")
     except IntegrityError: db.rollback(); return error("你已经报名该活动", 409)
 
 @api_bp.delete("/events/<int:event_id>/join")
 def cancel(event_id):
     data = request.get_json(silent=True) or {}
-    try: user_id = int(data.get("user_id", 1))
+    try: user_id = session_user_id() or int(data.get("user_id", 1))
     except (TypeError, ValueError): return error("user_id 格式不正确")
     db = get_db(); cursor = db.execute("UPDATE registrations SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP WHERE event_id=? AND user_id=? AND status='registered'", (event_id, user_id)); db.commit()
     return (jsonify(message="已取消报名", status="cancelled"), 200) if cursor.rowcount else error("未找到有效报名记录", 404)
@@ -140,3 +174,83 @@ def update_participation(event_id, user_id):
     cursor = db.execute("UPDATE registrations SET status=?,attended_at=CASE WHEN ?='attended' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE event_id=? AND user_id=? AND status='registered'", (status, status, event_id, user_id))
     db.commit()
     return (jsonify(message="参与状态已更新", status=status), 200) if cursor.rowcount else error("未找到待确认的报名记录", 404)
+
+@api_bp.post("/events/<int:event_id>/cancel")
+def cancel_event(event_id):
+    creator_id = session_user_id()
+    if not creator_id: return error("请先登录", 401)
+    data = request.get_json(silent=True) or {}
+    try: reason = clean_text(data.get("reason"), 300)
+    except ValueError: return error("取消原因不能为空且不能超过300字")
+    db = get_db(); event = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+    if not event: return error("活动不存在", 404)
+    if event["creator_id"] != creator_id: return error("只有活动发起人可以取消活动", 403)
+    if event["status"] == "cancelled": return error("活动已经取消", 409)
+    participants = db.execute("SELECT user_id FROM registrations WHERE event_id=? AND status='registered'", (event_id,)).fetchall()
+    db.execute("UPDATE events SET status='cancelled',cancel_reason=?,cancelled_at=CURRENT_TIMESTAMP WHERE id=?", (reason, event_id))
+    db.execute("UPDATE registrations SET status='event_cancelled',cancelled_at=CURRENT_TIMESTAMP WHERE event_id=? AND status='registered'", (event_id,))
+    for participant in participants:
+        add_notification(db, participant["user_id"], event_id, "event_cancelled", "活动已取消", f"「{event['title']}」已取消。原因：{reason}")
+    add_notification(db, creator_id, event_id, "event_cancelled", "活动已取消", f"你已取消「{event['title']}」。原因：{reason}")
+    db.commit()
+    return jsonify(event={"id": event_id, "status": "cancelled", "cancel_reason": reason})
+
+@api_bp.get("/notifications")
+def notifications():
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    limit = min(max(request.args.get("limit", 50, type=int) or 50, 1), 100)
+    rows = get_db().execute("SELECT id,event_id,type,title,body,created_at,read_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
+    items = [dict(row) for row in rows]
+    return jsonify(notifications=items, unread_count=sum(item["read_at"] is None for item in items))
+
+@api_bp.patch("/notifications/<int:notification_id>/read")
+def read_notification(notification_id):
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    db = get_db(); cursor = db.execute("UPDATE notifications SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) WHERE id=? AND user_id=?", (notification_id, user_id)); db.commit()
+    return jsonify(message="已标为已读") if cursor.rowcount else error("通知不存在", 404)
+
+@api_bp.post("/notifications/read-all")
+def read_all_notifications():
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    db = get_db(); cursor = db.execute("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL", (user_id,)); db.commit()
+    return jsonify(message="全部通知已读", updated=cursor.rowcount)
+
+@api_bp.get("/conversations")
+def conversations():
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    rows = get_db().execute("SELECT c.id,c.event_id,e.title event_title,c.creator_id,c.participant_id,u1.name creator_name,u2.name participant_name,(SELECT text FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message,(SELECT created_at FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message_at FROM conversations c JOIN events e ON e.id=c.event_id JOIN users u1 ON u1.id=c.creator_id JOIN users u2 ON u2.id=c.participant_id WHERE c.creator_id=? OR c.participant_id=? ORDER BY COALESCE(last_message_at,c.created_at) DESC", (user_id, user_id)).fetchall()
+    return jsonify([dict(row) for row in rows])
+
+def accessible_conversation(db, conversation_id, user_id):
+    return db.execute("SELECT c.*,e.title event_title FROM conversations c JOIN events e ON e.id=c.event_id WHERE c.id=? AND (c.creator_id=? OR c.participant_id=?)", (conversation_id, user_id, user_id)).fetchone()
+
+@api_bp.get("/conversations/<int:conversation_id>/messages")
+def conversation_messages(conversation_id):
+    user_id = session_user_id()
+    if not user_id: return error("请先登录", 401)
+    db = get_db(); conversation = accessible_conversation(db, conversation_id, user_id)
+    if not conversation: return error("无权查看该会话", 403)
+    after_id = max(request.args.get("after_id", 0, type=int) or 0, 0)
+    rows = db.execute("SELECT id,conversation_id,sender_id,text,created_at FROM messages WHERE conversation_id=? AND id>? ORDER BY id LIMIT 100", (conversation_id, after_id)).fetchall()
+    return jsonify([dict(row) for row in rows])
+
+@api_bp.post("/conversations/<int:conversation_id>/messages")
+def send_message(conversation_id):
+    sender_id = session_user_id()
+    if not sender_id: return error("请先登录", 401)
+    data = request.get_json(silent=True) or {}
+    try: text = clean_text(data.get("text"), 500)
+    except ValueError: return error("消息不能为空且不能超过500字")
+    db = get_db(); conversation = accessible_conversation(db, conversation_id, sender_id)
+    if not conversation: return error("无权发送到该会话", 403)
+    receiver_id = conversation["participant_id"] if sender_id == conversation["creator_id"] else conversation["creator_id"]
+    cursor = db.execute("INSERT INTO messages(conversation_id,sender_id,text) VALUES(?,?,?)", (conversation_id, sender_id, text))
+    sender = db.execute("SELECT name FROM users WHERE id=?", (sender_id,)).fetchone()
+    add_notification(db, receiver_id, conversation["event_id"], "new_message", "收到新消息", f"{sender['name']} 在「{conversation['event_title']}」中发来消息。")
+    db.commit()
+    message = db.execute("SELECT id,conversation_id,sender_id,text,created_at FROM messages WHERE id=?", (cursor.lastrowid,)).fetchone()
+    return jsonify(message=dict(message)), 201

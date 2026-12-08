@@ -96,3 +96,62 @@ def test_cancel_keeps_history_and_allows_rejoin(client):
 def test_event_requires_location(client):
  event={"creator_id":1,"title":"无地点活动","category":"学习","event_date":"2026-12-20","start_time":"09:00","end_time":"10:00"}
  assert client.post("/api/events",json=event).status_code==400
+
+def login_as(client, account):
+ return client.post("/api/auth/login",json={"account":account,"password":"demo123"})
+
+def test_demo_login_logout_and_me(client):
+ assert client.get("/api/auth/me").status_code==401
+ logged=login_as(client,"lin")
+ assert logged.status_code==200 and logged.json["user"]["id"]==1
+ assert logged.json["user"]["role"]=="主办者"
+ assert client.get("/api/auth/me").json["user"]["account"]=="lin"
+ assert client.post("/api/auth/logout").status_code==200
+ assert client.get("/api/auth/me").status_code==401
+ assert client.post("/api/auth/login",json={"account":"lin","password":"wrong"}).status_code==401
+
+def test_registration_notification_and_activity_chat(client):
+ eid=client.get("/api/events").json[0]["id"]
+ assert login_as(client,"chen").status_code==200
+ assert client.post(f"/api/events/{eid}/join",json={"user_id":2}).status_code==200
+ notices=client.get("/api/notifications").json
+ assert notices["unread_count"]>=1
+ assert any(n["type"]=="registration_success" for n in notices["notifications"])
+ conversations=client.get("/api/conversations").json
+ assert len(conversations)==1
+ cid=conversations[0]["id"]
+ sent=client.post(f"/api/conversations/{cid}/messages",json={"text":"你好，我会准时到。"})
+ assert sent.status_code==201 and sent.json["message"]["sender_id"]==2
+ assert client.post("/api/auth/logout").status_code==200
+ assert login_as(client,"lin").status_code==200
+ creator_conversations=client.get("/api/conversations").json
+ assert creator_conversations[0]["last_message"]=="你好，我会准时到。"
+ messages=client.get(f"/api/conversations/{cid}/messages").json
+ assert messages[0]["text"]=="你好，我会准时到。"
+ reply=client.post(f"/api/conversations/{cid}/messages",json={"text":"好的，活动现场见！"})
+ assert reply.status_code==201 and reply.json["message"]["sender_id"]==1
+
+def test_creator_cancels_event_and_participant_is_notified(client):
+ eid=client.get("/api/events").json[0]["id"]
+ assert login_as(client,"chen").status_code==200
+ assert client.post(f"/api/events/{eid}/join",json={"user_id":2}).status_code==200
+ client.post("/api/auth/logout")
+ assert login_as(client,"lin").status_code==200
+ cancelled=client.post(f"/api/events/{eid}/cancel",json={"reason":"场地临时关闭"})
+ assert cancelled.status_code==200
+ assert cancelled.json["event"]=={"id":eid,"status":"cancelled","cancel_reason":"场地临时关闭"}
+ assert client.post(f"/api/events/{eid}/join",json={"user_id":2}).status_code==409
+ client.post("/api/auth/logout")
+ assert login_as(client,"chen").status_code==200
+ notices=client.get("/api/notifications").json
+ cancellation=next(n for n in notices["notifications"] if n["type"]=="event_cancelled")
+ assert "场地临时关闭" in cancellation["body"]
+ assert client.patch(f"/api/notifications/{cancellation['id']}/read").status_code==200
+ assert client.post("/api/notifications/read-all").status_code==200
+ assert client.get("/api/notifications").json["unread_count"]==0
+
+def test_non_creator_cannot_cancel_event_or_read_chat(client):
+ eid=client.get("/api/events").json[0]["id"]
+ assert login_as(client,"chen").status_code==200
+ assert client.post(f"/api/events/{eid}/cancel",json={"reason":"测试"}).status_code==403
+ assert client.get("/api/conversations/999/messages").status_code==403

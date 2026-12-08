@@ -44,7 +44,7 @@ class LoadActivityDataFilter:
         context.user = dict(row) if row else None
         context.courses = [dict(r) for r in db.execute("SELECT * FROM courses WHERE user_id=?", (context.user_id,))]
         context.history = {r["category"].lower(): r["total"] for r in db.execute("SELECT e.category,COUNT(*) total FROM registrations r JOIN events e ON e.id=r.event_id WHERE r.user_id=? AND r.status='attended' GROUP BY e.category", (context.user_id,))}
-        context.events = [dict(r) for r in db.execute("SELECT e.*,u.name creator_name,(SELECT COUNT(*) FROM registrations r WHERE r.event_id=e.id AND r.status IN ('registered','attended')) joined,(SELECT COUNT(*) FROM registrations r WHERE r.event_id=e.id AND r.user_id=? AND r.status IN ('registered','attended')) joined_by_me FROM events e JOIN users u ON u.id=e.creator_id ORDER BY e.event_date,e.start_time", (context.user_id,))]
+        context.events = [dict(r) for r in db.execute("SELECT e.*,u.name creator_name,(SELECT COUNT(*) FROM registrations r WHERE r.event_id=e.id AND r.status IN ('registered','attended')) joined,(SELECT COUNT(*) FROM registrations r WHERE r.event_id=e.id AND r.user_id=? AND r.status IN ('registered','attended')) joined_by_me FROM events e JOIN users u ON u.id=e.creator_id WHERE e.status='active' ORDER BY e.event_date,e.start_time", (context.user_id,))]
         return context
 
 class ScheduleConflictFilter:
