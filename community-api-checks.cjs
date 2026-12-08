@@ -2,7 +2,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const source=fs.readFileSync('app/static/js/community-preview.js','utf8');
 const elements=new Map();
 function element(key){if(!elements.has(key))elements.set(key,{hidden:false,value:'',textContent:'',reset(){}});return elements.get(key)}
-const context=vm.createContext({document:{querySelector:element,querySelectorAll:()=>[]},console,AbortController,setTimeout,clearTimeout,fetch:()=>{throw Error('unexpected fetch')},Error,TypeError});
+const context=vm.createContext({window:{CampusMain:{setUser(){}}},document:{body:{classList:{remove(){}}},querySelector:element,querySelectorAll:()=>[]},console,AbortController,setTimeout,clearTimeout,fetch:()=>{throw Error('unexpected fetch')},Error,TypeError});
 vm.runInContext(source.slice(source.indexOf("'use strict';"),source.indexOf("$('#preview-login').onsubmit"))+';globalThis.subject={request,busy,clearSession};',context);
 const {request,busy,clearSession}=context.subject;let count=0;
 async function test(name,fn){await fn();console.log('PASS '+name);count++}
