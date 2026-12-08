@@ -1,4 +1,5 @@
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)], UID=1;
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let UID=1,displayName='林同学';
 const days=['','星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
 let toastTimer,currentView='overview',activeModal=null,modalOpener=null,eventCategory='',pendingForm=false;
 const revisions={};
@@ -29,7 +30,7 @@ async function loadList(key,target,url,render,table=false){
 function reload(key){return ({courses:loadCourses,matches:loadMatches,events:loadEvents,homePeople:loadHomePeople,homeEvents:loadHomeEvents}[key])()}
 function view(id){
  currentView=id;$$('.view').forEach(x=>x.classList.toggle('active',x.id===id));$$('.nav').forEach(x=>{x.classList.toggle('active',x.dataset.view===id);if(x.dataset.view===id)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});
- const titles={overview:document.body.dataset.theme!=='green'?'你好，林同学 ☀':'你好，林同学 ✳',schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。'};
+ const titles={overview:document.body.dataset.theme!=='green'?`你好，${displayName} ☀`:`你好，${displayName} ✳`,schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。'};
  $('#page-title').textContent=titles[id];if(id==='overview'){dashboard();loadHomeDiscovery()}else if(id==='schedule')loadCourses();else if(id==='matches')loadMatches();else if(id==='events')loadEvents();
  window.scrollTo({top:0,behavior:'instant'});
 }
@@ -52,7 +53,7 @@ function eventConflictNotice(e){
 }
 function renderEvents(a){
  const filtered=eventCategory?a.filter(e=>e.category===eventCategory):a;
- $('#event-list').innerHTML=filtered.length?filtered.map(e=>{const full=e.joined>=e.capacity;return `<article class="event"><span class="category">${esc(e.category)}</span><h3>${esc(e.title)}</h3><p>${esc(e.description||'暂未填写活动介绍')}</p><div class="event-meta">◷ ${esc(e.event_date)}　${esc(e.start_time)}–${esc(e.end_time)}<br>⌖ ${esc(e.location||'地点待定')}<br>♙ 发起人：${esc(e.creator_name)}　报名：${Number(e.joined)}/${Number(e.capacity)}</div>${eventConflictNotice(e)}<div class="event-bottom"><small>${full?'名额已满':'欢迎加入，一起参与'}</small><button class="join ${e.joined_by_me?'yes':''}" data-event="${Number(e.id)}" data-joined="${e.joined_by_me?1:0}" ${full&&!e.joined_by_me?'disabled':''}>${e.joined_by_me?'已报名 · 取消':full?'名额已满':'立即报名'}</button></div></article>`}).join(''):'<div class="empty">'+(eventCategory?'这个分类暂无活动，切换“全部”看看吧。':'暂无活动，发布第一个校园活动吧。')+'</div>';
+ $('#event-list').innerHTML=filtered.length?filtered.map(e=>{const cancelled=e.status==='cancelled',full=e.joined>=e.capacity;return `<article class="event"><span class="category">${esc(e.category)}</span><h3>${esc(e.title)}</h3><p>${esc(e.description||'暂未填写活动介绍')}</p><div class="event-meta">◷ ${esc(e.event_date)}　${esc(e.start_time)}–${esc(e.end_time)}<br>⌖ ${esc(e.location||'地点待定')}<br>♙ 发起人：${esc(e.creator_name)}　报名：${Number(e.joined)}/${Number(e.capacity)}</div>${eventConflictNotice(e)}<div class="event-bottom"><small>${cancelled?'活动已取消':full?'名额已满':'欢迎加入，一起参与'}</small><button class="join ${e.joined_by_me?'yes':''}" data-event="${Number(e.id)}" data-joined="${e.joined_by_me?1:0}" ${cancelled||full&&!e.joined_by_me?'disabled':''}>${cancelled?'活动已取消':e.joined_by_me?'已报名 · 取消':full?'名额已满':'立即报名'}</button></div></article>`}).join(''):'<div class="empty">'+(eventCategory?'这个分类暂无活动，切换“全部”看看吧。':'暂无活动，发布第一个校园活动吧。')+'</div>';
  $$('[data-event]').forEach(b=>b.onclick=async()=>{await busy(b,b.dataset.joined==='1'?'取消中…':'报名中…',async()=>{try{const joined=b.dataset.joined==='1';await api(`/api/events/${b.dataset.event}/join`,{method:joined?'DELETE':'POST',body:JSON.stringify({user_id:UID})});toast(joined?'已取消报名':'报名成功');await loadEvents();loadHomeEvents();dashboard()}catch(e){toast(e.message);loadEvents()}})});
 }
 async function loadEvents(){return loadList('events',$('#event-list'),'/api/events/recommended?user_id='+UID+'&include_conflicts=1',renderEvents)}
@@ -89,4 +90,4 @@ function confirmAction(title,description){return new Promise(resolve=>{
  const dlg=document.createElement('dialog');dlg.className='confirm-dialog';dlg.innerHTML=`<h2></h2><p></p><div class="confirm-actions"><button type="button" class="cancel-confirm">保留课程</button><button type="button" class="primary approve-confirm">确认删除</button></div>`;dlg.querySelector('h2').textContent=title;dlg.querySelector('p').textContent=description;dlg.setAttribute('aria-label',title);document.body.append(dlg);let done=false;function end(v){if(done)return;done=true;dlg.close();dlg.remove();resolve(v)}dlg.querySelector('.cancel-confirm').onclick=()=>end(false);dlg.querySelector('.approve-confirm').onclick=()=>end(true);dlg.addEventListener('cancel',e=>{e.preventDefault();end(false)});dlg.showModal();dlg.querySelector('.cancel-confirm').focus();
  })}
 // 精确说明排序和每周口径，避免用户把每周累计时长理解为单次时段。
-$('#matches .heading p').textContent='按每周累计共同空闲时长筛选，再按时间与兴趣加权后的综合分排序。';$('#matches .filter').firstChild.textContent='每周最低共同空闲';$('#toast').setAttribute('role','status');$('#toast').setAttribute('aria-live','polite');view('overview');
+$('#matches .heading p').textContent='按每周累计共同空闲时长筛选，再按时间与兴趣加权后的综合分排序。';$('#matches .filter').firstChild.textContent='每周最低共同空闲';$('#toast').setAttribute('role','status');$('#toast').setAttribute('aria-live','polite');(async()=>{try{const response=await fetch('/api/auth/me',{credentials:'same-origin'});if(response.ok){const d=await response.json();UID=d.user.id;displayName=d.user.name;const profile=$('.profile b');if(profile)profile.textContent=displayName;const avatar=$('.header-avatar');if(avatar)avatar.textContent=displayName[0];}}catch{}view('overview')})();
