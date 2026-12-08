@@ -10,6 +10,7 @@ HTML + CSS + 原生 JavaScript + Flask + SQLite 的校园搭子智能匹配系�
 - 活动智能推荐：结合兴趣、课表空闲和实际参加历史计算推荐分与理由。
 - 双账号演示：Cookie 会话登录、报名通知、活动取消通知及主办者与参与者聊天。
 - 用户账号：支持真实注册、昵称、头像上传和个人资料修改。
+- 好友社交：支持搜索用户、好友申请、好友列表、删除好友和数据库持久化私聊。
 - SQLite 持久化：用户、课程、活动、报名保存在 `instance/campusmate.sqlite3`。
 - REST API：前端通过 `/api` 与 Flask 服务交互。
 
@@ -71,6 +72,10 @@ python run.py
 | GET | `/api/notifications` | 当前用户通知列表 |
 | GET | `/api/conversations` | 当前用户活动会话 |
 | GET/POST | `/api/conversations/<id>/messages` | 读取或发送聊天消息 |
+| GET | `/api/users/search` | 搜索可添加的用户 |
+| GET/POST | `/api/friend-requests` | 查看或发送好友申请 |
+| GET | `/api/friends` | 好友列表 |
+| GET/POST | `/api/direct-conversations/<id>/messages` | 读取或发送好友私聊 |
 
 新增课程 POST JSON 示例：
 ```json

@@ -180,3 +180,49 @@ def test_registration_rejects_invalid_avatar_and_fields(client):
  assert client.post("/api/auth/register",json={"account":"x","password":"123","nickname":""}).status_code==400
  invalid=client.post("/api/auth/register",data={"account":"valid_user","password":"secret123","nickname":"用户","avatar":(io.BytesIO(b"not an image"),"avatar.png")},content_type="multipart/form-data")
  assert invalid.status_code==400
+
+def test_friend_request_accept_and_real_direct_chat(client):
+ assert login_as(client,"lin").status_code==200
+ search=client.get("/api/users/search?q=chen").json
+ assert search[0]["account"]=="chen" and search[0]["relationship"]=="none"
+ created=client.post("/api/friend-requests",json={"receiver_id":2})
+ assert created.status_code==201
+ request_id=created.json["request"]["id"]
+ assert client.post("/api/friend-requests",json={"receiver_id":2}).status_code==409
+ client.post("/api/auth/logout")
+ assert login_as(client,"chen").status_code==200
+ requests=client.get("/api/friend-requests").json
+ assert requests["incoming"][0]["id"]==request_id
+ accepted=client.post(f"/api/friend-requests/{request_id}/accept")
+ assert accepted.status_code==200
+ conversation_id=accepted.json["friendship"]["conversation_id"]
+ friends=client.get("/api/friends").json
+ assert friends[0]["account"]=="lin" and friends[0]["conversation_id"]==conversation_id
+ sent=client.post(f"/api/direct-conversations/{conversation_id}/messages",json={"text":"你好，我们已经是好友啦！"})
+ assert sent.status_code==201 and sent.json["message"]["sender_id"]==2
+ client.post("/api/auth/logout")
+ assert login_as(client,"lin").status_code==200
+ conversations=client.get("/api/direct-conversations").json
+ assert conversations[0]["last_message"]=="你好，我们已经是好友啦！"
+ messages=client.get(f"/api/direct-conversations/{conversation_id}/messages").json
+ assert messages[0]["text"]=="你好，我们已经是好友啦！"
+ notices=client.get("/api/notifications").json["notifications"]
+ assert any(item["type"]=="direct_message" for item in notices)
+
+def test_reject_request_and_delete_friend_revokes_chat(client):
+ assert login_as(client,"lin").status_code==200
+ request_id=client.post("/api/friend-requests",json={"receiver_id":2}).json["request"]["id"]
+ client.post("/api/auth/logout"); login_as(client,"chen")
+ assert client.post(f"/api/friend-requests/{request_id}/reject").status_code==200
+ assert client.get("/api/friends").json==[]
+ client.post("/api/auth/logout"); login_as(client,"lin")
+ second=client.post("/api/friend-requests",json={"receiver_id":2}).json["request"]["id"]
+ client.post("/api/auth/logout"); login_as(client,"chen")
+ conversation_id=client.post(f"/api/friend-requests/{second}/accept").json["friendship"]["conversation_id"]
+ assert client.delete("/api/friends/1").status_code==200
+ assert client.get(f"/api/direct-conversations/{conversation_id}/messages").status_code==403
+
+def test_friend_features_require_login(client):
+ assert client.get("/api/users/search?q=lin").status_code==401
+ assert client.get("/api/friends").status_code==401
+ assert client.get("/api/direct-conversations").status_code==401

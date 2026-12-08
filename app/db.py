@@ -9,9 +9,17 @@ CREATE TABLE IF NOT EXISTS registrations(id INTEGER PRIMARY KEY,event_id INTEGER
 CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,event_id INTEGER,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,read_at TEXT,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS conversations(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL,creator_id INTEGER NOT NULL,participant_id INTEGER NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(event_id,participant_id),FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,FOREIGN KEY(creator_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(participant_id) REFERENCES users(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,conversation_id INTEGER NOT NULL,sender_id INTEGER NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS friend_requests(id INTEGER PRIMARY KEY,sender_id INTEGER NOT NULL,receiver_id INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,responded_at TEXT,CHECK(sender_id!=receiver_id),FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(receiver_id) REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS friendships(id INTEGER PRIMARY KEY,user1_id INTEGER NOT NULL,user2_id INTEGER NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,CHECK(user1_id<user2_id),UNIQUE(user1_id,user2_id),FOREIGN KEY(user1_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(user2_id) REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS direct_conversations(id INTEGER PRIMARY KEY,user1_id INTEGER NOT NULL,user2_id INTEGER NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,CHECK(user1_id<user2_id),UNIQUE(user1_id,user2_id),FOREIGN KEY(user1_id) REFERENCES users(id) ON DELETE CASCADE,FOREIGN KEY(user2_id) REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS direct_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER NOT NULL,sender_id INTEGER NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(conversation_id) REFERENCES direct_conversations(id) ON DELETE CASCADE,FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS idx_courses_user_day_time ON courses(user_id,weekday,start_time,end_time);
 CREATE INDEX IF NOT EXISTS idx_events_date_time ON events(event_date,start_time);
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id);
+CREATE INDEX IF NOT EXISTS idx_friend_requests_receiver ON friend_requests(receiver_id,status,created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_friend_requests_pending_pair ON friend_requests(sender_id,receiver_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS idx_friendships_users ON friendships(user1_id,user2_id);
+CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation ON direct_messages(conversation_id,id);
 """
 def get_db():
  if "db" not in g:
