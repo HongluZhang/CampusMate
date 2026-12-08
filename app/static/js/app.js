@@ -1,16 +1,18 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-let UID=1,displayName='林同学';
+let UID=null,displayName='',mainEpoch=0;
 const days=['','星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
 let toastTimer,currentView='overview',activeModal=null,modalOpener=null,eventCategory='',pendingForm=false;
 const revisions={};
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove('show'),4000)}
 async function api(url,opt={}){
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+ const version=mainEpoch,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
   const r=await fetch(url,{...opt,headers:{'Content-Type':'application/json',...opt.headers},signal:controller.signal});
   if(r.status===404&&url.startsWith('/api/events/recommended')){const events=await api('/api/events?user_id='+UID);return events.map(e=>({...e,recommendation_unavailable:true}))}
   const d=await r.json().catch(()=>null);
+  if(version!==mainEpoch)throw Object.assign(Error('旧账号请求已忽略'),{stale:true});
+  if(r.status===401){window.CampusAccount?.expire();throw Error('请重新登录');}
   if(!r.ok)throw Error(d?.error||`请求失败（${r.status}），请稍后重试`);
   if(d===null)throw Error('服务返回了无法读取的数据，请重试');return d;
  }catch(e){if(e.name==='AbortError')throw Error('请求超时，请检查服务后重试');if(e instanceof TypeError)throw Error('无法连接服务，请检查网络或本机服务是否启动');throw e}finally{clearTimeout(timer)}
@@ -29,13 +31,14 @@ async function loadList(key,target,url,render,table=false){
 }
 function reload(key){return ({courses:loadCourses,matches:loadMatches,events:loadEvents,homePeople:loadHomePeople,homeEvents:loadHomeEvents}[key])()}
 function view(id){
+ if(!UID)return;document.dispatchEvent(new CustomEvent('campus:view',{detail:id}));
  currentView=id;$$('.view').forEach(x=>x.classList.toggle('active',x.id===id));$$('.nav').forEach(x=>{x.classList.toggle('active',x.dataset.view===id);if(x.dataset.view===id)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});
- const titles={overview:document.body.dataset.theme!=='green'?`你好，${displayName} ☀`:`你好，${displayName} ✳`,schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。'};
+ const titles={overview:document.body.dataset.theme!=='green'?`你好，${displayName} ☀`:`你好，${displayName} ✳`,schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。',notifications:'消息有回应，校园更温暖。',chat:'和你的搭子，聊聊下一次相约。'};
  $('#page-title').textContent=titles[id];if(id==='overview'){dashboard();loadHomeDiscovery()}else if(id==='schedule')loadCourses();else if(id==='matches')loadMatches();else if(id==='events')loadEvents();
  window.scrollTo({top:0,behavior:'instant'});
 }
 $$('.nav').forEach(b=>b.onclick=()=>view(b.dataset.view));$$('[data-go]').forEach(b=>b.onclick=()=>view(b.dataset.go));
-async function dashboard(){try{const d=await api('/api/dashboard');$('#users').textContent=d.users;$('#courses').textContent=d.courses;$('#events').textContent=d.events;$('#joins').textContent=d.registrations;$('#overview').querySelector('.dashboard-error')?.remove()}catch(e){let box=$('.dashboard-error');if(!box){box=document.createElement('div');box.className='dashboard-error';$('#overview .stats').before(box)}box.textContent='概览加载失败：'+e.message;const b=document.createElement('button');b.textContent='重试';b.className='retry-button';b.onclick=dashboard;box.append(b)}}
+async function dashboard(){try{const d=await api('/api/dashboard');$('#users').textContent=d.users;$('#courses').textContent=d.courses;$('#events').textContent=d.events;$('#joins').textContent=d.registrations;$('#overview').querySelector('.dashboard-error')?.remove()}catch(e){if(e.stale)return;let box=$('.dashboard-error');if(!box){box=document.createElement('div');box.className='dashboard-error';$('#overview .stats').before(box)}box.textContent='概览加载失败：'+e.message;const b=document.createElement('button');b.textContent='重试';b.className='retry-button';b.onclick=dashboard;box.append(b)}}
 async function loadCourses(){return loadList('courses',$('#course-list'),'/api/courses?user_id='+UID,a=>{
  $('#course-list').innerHTML=a.length?a.map(c=>`<tr><td><b>${esc(c.course_name)}</b></td><td>${esc(days[c.weekday]||'—')}</td><td>${esc(c.start_time)}–${esc(c.end_time)}</td><td>${esc(c.location||'—')}</td><td><button class="delete" data-del="${Number(c.id)}">删除</button></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty">暂无课程，点击“添加课程”开始吧。</div></td></tr>';
  $$('[data-del]').forEach(b=>b.onclick=async()=>{
@@ -53,10 +56,12 @@ function eventConflictNotice(e){
 }
 function renderEvents(a){
  const filtered=eventCategory?a.filter(e=>e.category===eventCategory):a;
- $('#event-list').innerHTML=filtered.length?filtered.map(e=>{const cancelled=e.status==='cancelled',full=e.joined>=e.capacity;return `<article class="event"><span class="category">${esc(e.category)}</span><h3>${esc(e.title)}</h3><p>${esc(e.description||'暂未填写活动介绍')}</p><div class="event-meta">◷ ${esc(e.event_date)}　${esc(e.start_time)}–${esc(e.end_time)}<br>⌖ ${esc(e.location||'地点待定')}<br>♙ 发起人：${esc(e.creator_name)}　报名：${Number(e.joined)}/${Number(e.capacity)}</div>${eventConflictNotice(e)}<div class="event-bottom"><small>${cancelled?'活动已取消':full?'名额已满':'欢迎加入，一起参与'}</small><button class="join ${e.joined_by_me?'yes':''}" data-event="${Number(e.id)}" data-joined="${e.joined_by_me?1:0}" ${cancelled||full&&!e.joined_by_me?'disabled':''}>${cancelled?'活动已取消':e.joined_by_me?'已报名 · 取消':full?'名额已满':'立即报名'}</button></div></article>`}).join(''):'<div class="empty">'+(eventCategory?'这个分类暂无活动，切换“全部”看看吧。':'暂无活动，发布第一个校园活动吧。')+'</div>';
- $$('[data-event]').forEach(b=>b.onclick=async()=>{await busy(b,b.dataset.joined==='1'?'取消中…':'报名中…',async()=>{try{const joined=b.dataset.joined==='1';await api(`/api/events/${b.dataset.event}/join`,{method:joined?'DELETE':'POST',body:JSON.stringify({user_id:UID})});toast(joined?'已取消报名':'报名成功');await loadEvents();loadHomeEvents();dashboard()}catch(e){toast(e.message);loadEvents()}})});
+ $('#event-list').innerHTML=filtered.length?filtered.map(e=>{const cancelled=e.status==='cancelled',full=e.joined>=e.capacity;return `<article class="event"><span class="category">${esc(e.category)}</span><h3>${esc(e.title)}</h3><p>${esc(e.description||'暂未填写活动介绍')}</p><div class="event-meta">◷ ${esc(e.event_date)}　${esc(e.start_time)}–${esc(e.end_time)}<br>⌖ ${esc(e.location||'地点待定')}<br>♙ 发起人：${esc(e.creator_name)}　报名：${Number(e.joined)}/${Number(e.capacity)}</div>${eventConflictNotice(e)}${cancelled?`<p class="event-cancel-reason">取消原因：${esc(e.cancel_reason)}</p>`:''}<div class="event-bottom"><small>${cancelled?'活动已取消':full?'名额已满':'欢迎加入，一起参与'}</small>${e.creator_id===UID&&!cancelled?`<button class="cancel-event-button" data-cancel-event="${Number(e.id)}">取消整个活动</button>`:''}<button class="join ${e.joined_by_me?'yes':''}" data-event="${Number(e.id)}" data-joined="${e.joined_by_me?1:0}" ${cancelled||full&&!e.joined_by_me?'disabled':''}>${cancelled?'活动已取消':e.joined_by_me?'已报名 · 取消':full?'名额已满':'立即报名'}</button></div></article>`}).join(''):'<div class="empty">'+(eventCategory?'这个分类暂无活动，切换“全部”看看吧。':'暂无活动，发布第一个校园活动吧。')+'</div>';
+ $$('[data-cancel-event]').forEach(b=>b.onclick=()=>{const e=a.find(x=>x.id===Number(b.dataset.cancelEvent));if(e)window.CampusAccount?.openCancel(e.id,e.title)});
+ $$('[data-event]').forEach(b=>b.onclick=async()=>{await busy(b,b.dataset.joined==='1'?'取消中…':'报名中…',async()=>{try{const joined=b.dataset.joined==='1';await api(`/api/events/${b.dataset.event}/join`,{method:joined?'DELETE':'POST',body:JSON.stringify({user_id:UID})});toast(joined?'已取消报名':'报名成功');window.CampusAccount?.refresh();await loadEvents();loadHomeEvents();dashboard()}catch(e){toast(e.message);loadEvents()}})});
 }
-async function loadEvents(){return loadList('events',$('#event-list'),'/api/events/recommended?user_id='+UID+'&include_conflicts=1',renderEvents)}
+async function loadEvents(){const target=$('#event-list'),rev=revisions.events=(revisions.events||0)+1;listState(target,'正在加载，请稍候…');try{const [all,recommended]=await Promise.all([api('/api/events?user_id='+UID),api('/api/events/recommended?user_id='+UID+'&include_conflicts=1')]);if(rev!==revisions.events)return;const extra=new Map(recommended.map(e=>[e.id,e]));renderEvents(all.map(e=>({...e,...extra.get(e.id)})))}catch(e){if(rev===revisions.events)listState(target,e.message,loadEvents)}}
+
 function selectCategory(category){eventCategory=category;$('#event-category').value=category;view('events')}
 // 分类快捷入口与真实筛选条件保持一致。
 const categoryBar=document.createElement('label');categoryBar.className='filter event-filter';categoryBar.textContent='活动分类';const categorySelect=document.createElement('select');categorySelect.id='event-category';categorySelect.setAttribute('aria-label','活动分类');['全部','学习','运动','兴趣','生活'].forEach((x,i)=>{const o=document.createElement('option');o.value=i?x:'';o.textContent=x;categorySelect.append(o)});categoryBar.append(categorySelect);$('#events .heading').after(categoryBar);categorySelect.onchange=()=>{eventCategory=categorySelect.value;loadEvents()};
@@ -83,11 +88,11 @@ function validateForm(d,event=false){
 }
 async function submitForm(e,isEvent){e.preventDefault();if(pendingForm)return;const f=e.target,d=Object.fromEntries(new FormData(f));for(const k of Object.keys(d))if(typeof d[k]==='string')d[k]=d[k].trim();const error=validateForm(d,isEvent);if(error){formError(f,error);return}const b=f.querySelector('.wide');if(isEvent){d.creator_id=UID;d.capacity=Number(d.capacity)}else{d.user_id=UID;d.weekday=Number(d.weekday)}
  pendingForm=true;const closers=[...f.querySelectorAll('[data-close]')];closers.forEach(x=>x.disabled=true);
- try{await busy(b,isEvent?'发布中…':'保存中…',async()=>{await api(isEvent?'/api/events':'/api/courses',{method:'POST',body:JSON.stringify(d)})});f.reset();close(true);toast(isEvent?'活动发布成功':'课程添加成功');if(isEvent){eventCategory=d.category;$('#event-category').value=eventCategory;await loadEvents()}else {await loadCourses();loadHomeDiscovery()}dashboard()}catch(x){formError(f,x.message)}finally{pendingForm=false;closers.forEach(x=>x.disabled=false)}
+ try{await busy(b,isEvent?'发布中…':'保存中…',async()=>{await api(isEvent?'/api/events':'/api/courses',{method:'POST',body:JSON.stringify(d)})});f.reset();close(true);toast(isEvent?'活动发布成功':'课程添加成功');window.CampusAccount?.refresh();if(isEvent){eventCategory=d.category;$('#event-category').value=eventCategory;await loadEvents()}else {await loadCourses();loadHomeDiscovery()}dashboard()}catch(x){formError(f,x.message)}finally{pendingForm=false;closers.forEach(x=>x.disabled=false)}
 }
 $('#course-form').onsubmit=e=>submitForm(e,false);$('#event-form').onsubmit=e=>submitForm(e,true);$('#threshold').onchange=loadMatches;
 function confirmAction(title,description){return new Promise(resolve=>{
  const dlg=document.createElement('dialog');dlg.className='confirm-dialog';dlg.innerHTML=`<h2></h2><p></p><div class="confirm-actions"><button type="button" class="cancel-confirm">保留课程</button><button type="button" class="primary approve-confirm">确认删除</button></div>`;dlg.querySelector('h2').textContent=title;dlg.querySelector('p').textContent=description;dlg.setAttribute('aria-label',title);document.body.append(dlg);let done=false;function end(v){if(done)return;done=true;dlg.close();dlg.remove();resolve(v)}dlg.querySelector('.cancel-confirm').onclick=()=>end(false);dlg.querySelector('.approve-confirm').onclick=()=>end(true);dlg.addEventListener('cancel',e=>{e.preventDefault();end(false)});dlg.showModal();dlg.querySelector('.cancel-confirm').focus();
  })}
 // 精确说明排序和每周口径，避免用户把每周累计时长理解为单次时段。
-$('#matches .heading p').textContent='按每周累计共同空闲时长筛选，再按时间与兴趣加权后的综合分排序。';$('#matches .filter').firstChild.textContent='每周最低共同空闲';$('#toast').setAttribute('role','status');$('#toast').setAttribute('aria-live','polite');(async()=>{try{const response=await fetch('/api/auth/me',{credentials:'same-origin'});if(response.ok){const d=await response.json();UID=d.user.id;displayName=d.user.name;const profile=$('.profile b');if(profile)profile.textContent=displayName;const avatar=$('.header-avatar');if(avatar)avatar.textContent=displayName[0];}}catch{}view('overview')})();
+$('#matches .heading p').textContent='按每周累计共同空闲时长筛选，再按时间与兴趣加权后的综合分排序。';$('#matches .filter').firstChild.textContent='每周最低共同空闲';$('#toast').setAttribute('role','status');$('#toast').setAttribute('aria-live','polite');window.CampusMain={view,setUser(user){const next=user?.id??null;if(UID===next)return;mainEpoch++;Object.keys(revisions).forEach(k=>revisions[k]++);close(true);UID=next;displayName=user?.name||'';eventCategory='';$('#event-category').value='';$('#home-people').innerHTML='';$('#home-events').innerHTML='';$('#course-list').innerHTML='';$('#match-list').innerHTML='';$('#event-list').innerHTML='';if(user){$('.profile b').textContent=user.name;$('.profile i').textContent=user.name[0];$('#profile-role').textContent=user.role+' · '+user.account;$('.header-avatar').textContent=user.name[0];view('overview')}},refreshEvents(){if(!UID)return;loadHomeDiscovery();dashboard();if(currentView==='events')loadEvents()}};
