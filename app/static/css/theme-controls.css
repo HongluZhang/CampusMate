@@ -1,0 +1,2 @@
+.theme-control{display:flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}.theme-control select{padding:7px 9px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--bg);cursor:pointer}.header-right{gap:10px}@media(max-width:650px){header{flex-wrap:wrap;gap:12px}.header-right{margin-left:auto}.theme-control{font-size:11px}.theme-control select{max-width:90px}}
+.header-right>a{display:none}
