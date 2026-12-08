@@ -29,7 +29,7 @@ async function loadList(key,target,url,render,table=false){
 function reload(key){return ({courses:loadCourses,matches:loadMatches,events:loadEvents,homePeople:loadHomePeople,homeEvents:loadHomeEvents}[key])()}
 function view(id){
  currentView=id;$$('.view').forEach(x=>x.classList.toggle('active',x.id===id));$$('.nav').forEach(x=>{x.classList.toggle('active',x.dataset.view===id);if(x.dataset.view===id)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});
- const titles={overview:document.title.includes('奶蛙')?'你好，林同学 ☀':'你好，林同学 ✳',schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。'};
+ const titles={overview:document.body.dataset.theme!=='green'?'你好，林同学 ☀':'你好，林同学 ✳',schedule:'让课表成为发现空闲的起点。',matches:'找到时间和兴趣都合拍的人。',events:'校园里，总有值得一起参与的事。'};
  $('#page-title').textContent=titles[id];if(id==='overview'){dashboard();loadHomeDiscovery()}else if(id==='schedule')loadCourses();else if(id==='matches')loadMatches();else if(id==='events')loadEvents();
  window.scrollTo({top:0,behavior:'instant'});
 }
