@@ -90,6 +90,8 @@ pytest -q
 
 2号成员的后端优化设计、接口兼容性和对比实验方法见 [`docs/BACKEND_OPTIMIZATION.md`](docs/BACKEND_OPTIMIZATION.md)。
 
+3号前端联调统一使用 [`docs/FRONTEND_ALL_API.md`](docs/FRONTEND_ALL_API.md)，其他前端文档作为详细示例补充。
+
 ## 匹配算法
 1. 将每天 08:00–22:00 视为可安排时段，减去课程占用区间得到空闲区间。
 2. 计算当前用户与候选用户每天空闲区间的交集，并累加每周共同空闲分钟数。
