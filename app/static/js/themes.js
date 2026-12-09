@@ -1,6 +1,6 @@
 (()=>{
  const picker=document.querySelector('#theme-picker'),sheet=document.querySelector('#theme-stylesheet');
- const images=[...document.querySelectorAll('.brand-mascot img,.hero-nailong,.daily-mascot img,.frog-card img')];
+ const images=[...document.querySelectorAll('.brand-mascot img,.hero-nailong,.daily-mascot img,.reference-portrait img,.frog-card img')];
  const original=images.map(i=>({src:i.getAttribute('src'),alt:i.alt}));
  document.querySelector('.brand b').textContent='民大蛙友圈';const footerBrand=document.querySelector('footer b');if(footerBrand)footerBrand.textContent='民大蛙友圈';
  const texts=[];const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
