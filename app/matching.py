@@ -56,7 +56,8 @@ class MatchFilter(Protocol):
 class LoadDataFilter:
     """Bulk-load in two queries, avoiding the previous N+1 query pattern."""
     def apply(self, context: MatchContext) -> MatchContext:
-        db = get_db(); context.users = [dict(r) for r in db.execute("SELECT * FROM users ORDER BY id")]
+        # Only select public matching fields; never expose password hashes or private profiles.
+        db = get_db(); context.users = [dict(r) for r in db.execute("SELECT id,name,major,interests,account FROM users ORDER BY id")]
         grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
         for row in db.execute("SELECT * FROM courses ORDER BY user_id,weekday,start_time,end_time"):
             item = dict(row); grouped[item["user_id"]].append(item)

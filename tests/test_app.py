@@ -226,3 +226,40 @@ def test_friend_features_require_login(client):
  assert client.get("/api/users/search?q=lin").status_code==401
  assert client.get("/api/friends").status_code==401
  assert client.get("/api/direct-conversations").status_code==401
+
+def test_extended_profile_roundtrip_and_clear(client):
+ assert login_as(client,"lin").status_code==200
+ values={"school":"中央民族大学","college":"信息工程学院","major":"软件工程","grade":"2024级","gender":"不公开","bio":"一起自习吧","interests":"自习，摄影、自习"}
+ updated=client.patch("/api/users/me",data=values)
+ assert updated.status_code==200
+ assert updated.json["user"]["interests"]==["自习","摄影"]
+ assert updated.json["user"]["profile_fields_supported"] is True
+ client.post("/api/auth/logout"); login_as(client,"lin")
+ saved=client.get("/api/auth/me").json["user"]
+ for key in ("school","college","major","grade","gender","bio"): assert saved[key]==values[key]
+ cleared=client.patch("/api/users/me",json={"bio":"","interests":[]})
+ assert cleared.status_code==200 and cleared.json["user"]["bio"]=="" and cleared.json["user"]["interests"]==[]
+
+@pytest.mark.parametrize("bad",[
+ {"nickname":" "},{"bio":"字"*201},{"gender":"未知值"},
+ {"interests":[str(i) for i in range(11)]},{"interests":"字"*21},
+])
+def test_extended_profile_validation_is_atomic(client,bad):
+ login_as(client,"lin")
+ result=client.patch("/api/users/me",json={"school":"不应保存",**bad})
+ assert result.status_code==400
+ assert client.get("/api/auth/me").json["user"]["school"]!="不应保存"
+
+def test_private_profile_fields_never_leak_from_matches(client):
+ login_as(client,"lin")
+ client.patch("/api/users/me",json={"bio":"私人简介","school":"中央民族大学","gender":"不公开"})
+ rows=client.get("/api/matches?user_id=2").json
+ assert rows
+ for row in rows:
+  assert {"password_hash","avatar_filename","bio","school","college","grade","gender"}.isdisjoint(row)
+
+def test_profile_interests_feed_matching(client):
+ login_as(client,"lin"); client.patch("/api/users/me",json={"interests":["羽毛球"]})
+ client.post("/api/auth/logout"); login_as(client,"chen"); client.patch("/api/users/me",json={"interests":"羽毛球"})
+ candidate=next(row for row in client.get("/api/matches?user_id=2").json if row["id"]==1)
+ assert candidate["interest_score"]==1.0 and candidate["common_interests"]==["羽毛球"]

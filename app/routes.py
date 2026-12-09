@@ -26,7 +26,9 @@ def session_user_id(): return session.get("user_id")
 def user_payload(row):
     role = "主办者" if row["account"] == "lin" else "参与者" if row["account"] == "chen" else "校园用户"
     avatar = f"/api/avatars/{row['avatar_filename']}" if row["avatar_filename"] else None
-    return {"id": row["id"], "account": row["account"], "name": row["name"], "nickname": row["name"], "avatar_url": avatar, "role": role}
+    return {"id": row["id"], "account": row["account"], "name": row["name"], "nickname": row["name"], "avatar_url": avatar, "role": role,
+            **{key: row[key] or "" for key in ("school", "college", "major", "grade", "gender", "bio")},
+            "interests": [tag.strip() for tag in (row["interests"] or "").split(",") if tag.strip()], "profile_fields_supported": True}
 def add_notification(db, user_id, event_id, kind, title, body):
     db.execute("INSERT INTO notifications(user_id,event_id,type,title,body) VALUES(?,?,?,?,?)", (user_id, event_id, kind, title, body))
 
@@ -103,13 +105,29 @@ def update_my_profile():
     user_id = session_user_id()
     if not user_id: return error("请先登录", 401)
     data = registration_data(); nickname = str(data.get("nickname", "")).strip()
+    if "nickname" in data and not nickname: return error("昵称不能为空")
     if nickname and len(nickname) > 30: return error("昵称不能超过30个字符")
+    updates = {}
+    for key, limit in {"school":60, "college":60, "major":60, "grade":20, "gender":10, "bio":200}.items():
+        if key not in data: continue
+        value = str(data[key] or "").strip()
+        if len(value) > limit: return error(f"{key} 不能超过{limit}字")
+        updates[key] = value
+    if "gender" in updates and updates["gender"] not in {"", "男", "女", "其他", "不公开"}: return error("请选择有效的性别选项")
+    if "interests" in data:
+        raw = data["interests"]
+        if not isinstance(raw, (str, list)): return error("兴趣格式不正确")
+        source = raw if isinstance(raw, list) else re.split(r"[,，、\n]", raw)
+        interests = list(dict.fromkeys(tag.strip() for tag in source if isinstance(tag, str) and tag.strip()))
+        if len(interests) > 10 or any(len(tag) > 20 or re.search(r"[,，、\n]", tag) for tag in interests): return error("兴趣最多10项，每项不超过20字")
+        updates["interests"] = ",".join(interests)
     try: avatar_filename = save_avatar(request.files.get("avatar"))
     except ValueError as exc: return error(str(exc))
-    if not nickname and not avatar_filename: return error("请至少修改昵称或头像")
+    if not nickname and not avatar_filename and not updates: return error("请至少修改一项资料")
     db = get_db()
     if nickname: db.execute("UPDATE users SET name=? WHERE id=?", (nickname, user_id))
     if avatar_filename: db.execute("UPDATE users SET avatar_filename=? WHERE id=?", (avatar_filename, user_id))
+    for key, value in updates.items(): db.execute(f"UPDATE users SET {key}=? WHERE id=?", (value, user_id))
     db.commit(); user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     return jsonify(user=user_payload(user), message="个人资料已更新")
 

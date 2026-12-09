@@ -10,14 +10,16 @@
 | POST | `/auth/register` | FormData：`account,password,nickname,avatar?` |
 | POST | `/auth/logout` | 无 |
 | GET | `/auth/me` | 无 |
-| PATCH | `/users/me` | FormData：`nickname?、avatar?` |
+| PATCH | `/users/me` | FormData或JSON：个人资料字段 |
 
 注册账号3～20位字母、数字或下划线；密码6～128位；昵称1～30字；头像支持PNG/JPEG/GIF/WebP，最大2MB。注册成功后自动登录。
+
+个人资料支持：`nickname,avatar,school,college,major,grade,gender,interests,bio`。性别可选空、男、女、其他、不公开；兴趣最多10项，每项20字，可用逗号分隔或JSON数组。学校、学院和专业各60字，年级20字，简介200字。
 
 用户对象：
 
 ```json
-{"id":6,"account":"new_user","name":"新奶娃","nickname":"新奶娃","avatar_url":"/api/avatars/xxx.png","role":"校园用户"}
+{"id":6,"account":"new_user","name":"新奶娃","nickname":"新奶娃","avatar_url":"/api/avatars/xxx.png","role":"校园用户","school":"中央民族大学","college":"信息工程学院","major":"软件工程","grade":"2024级","gender":"不公开","interests":["自习","摄影"],"bio":"一起自习吧","profile_fields_supported":true}
 ```
 
 演示账号：`lin / demo123`（主办者）、`chen / demo123`（参与者）。
