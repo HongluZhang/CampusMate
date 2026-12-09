@@ -81,3 +81,11 @@ header{border-color:#f0e2c9}.eyebrow{color:#b08b53}.header-right{gap:12px}.editi
 .recommended-event{align-items:flex-start}.recommended-event .preview-info{flex:1}.recommended-event .recommendation-badge{align-self:flex-start;background:#edf4df;color:#536b35;border-radius:20px;padding:3px 8px;font-size:11px;font-weight:700;margin-top:5px}.recommended-event .recommendation-reason{font-size:11px;line-height:1.6;color:#756745;overflow-wrap:anywhere}.recommended-event .preview-arrow{flex-shrink:0}
 
 .course-conflict{background:#fff1ec;border:1px solid #e9b3a0;border-radius:12px;padding:12px 14px;margin:14px 0;color:#973d28;font-size:12px;overflow-wrap:anywhere}.course-conflict strong{display:block}.course-conflict ul{margin:7px 0;padding-left:18px}.course-conflict small{color:#874d3c}
+
+/* Shared daily-card markup must not use the mascot's intrinsic image dimensions. */
+body[data-theme=nailong] .reference-portrait{display:flex;align-items:center;justify-content:center;width:100%;height:112px;min-height:112px;margin:14px 0 8px;overflow:hidden;border-radius:14px;background:#fff9e9;transform:none}
+body[data-theme=nailong] .reference-portrait img{display:block;width:100%;height:100%;max-width:100%;max-height:112px;object-fit:contain;mix-blend-mode:multiply}
+body[data-theme=nailong] .home-grid{align-items:stretch}
+body[data-theme=nailong] .nailong-scene{align-self:center;height:300px;min-height:0}
+body[data-theme=nailong] .hero-nailong{height:100%;object-fit:contain;bottom:0}
+@media(max-width:650px){body[data-theme=nailong] .nailong-scene{height:225px}}
