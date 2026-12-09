@@ -1,7 +1,2 @@
-本模块已替换为真实接口，之前的模拟接口建议已作废。
-实际后端契约：docs/FRONTEND_PREVIEW_BACKEND_API.md（后端PR #3）。
-使用说明、验证和演示流程：FRONTEND_NOTES.md。
-账号lin/chen，密码demo123；Cookie维护会话，消息发送者、通知接收人、活动取消权限由后端判断。
-本地模拟数据不再使用，不需要迁移浏览器旧sessionStorage。
-
-整合入口已统一为网站根路径 / 。登录后进入完整首页，通知/聊天位于主站侧栏，旧预览路径自动跳转到根路径。community-preview.js名称仅沿用历史文件名，现在承担主站账号、通知和聊天功能。
+最新统一真实契约：docs/FRONTEND_ALL_API.md（后端PR #3）。本前端已经接入注册、昵称头像、好友申请、好友私聊及原活动功能。此前FRONTEND_PREVIEW_API中的建议已作废。
+统一网站入口 / ，旧预览页路径跳回主站；运行与验证见FRONTEND_NOTES.md。完整功能必须组合最新后端和前端，不能只运行前端分支。
